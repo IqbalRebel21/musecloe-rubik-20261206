@@ -355,6 +355,19 @@ const urtodfCoord = makePermCoord(false, 0, 5, false);
 const urtoulCoord = makePermCoord(false, 0, 2, false);
 const ubtodfCoord = makePermCoord(false, 3, 5, false);
 
+// Symmetry-key coordinates: the U/D-layer corner and edge permutations.
+// Unlike urftodlf/urtoul/ubtodf (whose tracked sets are NOT closed under
+// the UD-axis symmetries), these four track whole layers, so each is
+// closed under the 8-symmetry subset and has a well-defined sym map.
+// Together with (flip, twist, frtobr) they determine the cube exactly
+// (corner parity is then a function of the permutations).
+const cornerUCoord = makePermCoord(true, 0, 3, false);
+const cornerDCoord = makePermCoord(true, 4, 7, false);
+const edgeUCoord = makePermCoord(false, 0, 3, false);
+const edgeDCoord = makePermCoord(false, 4, 7, false);
+const N_CORNER_LAYER = 1680;
+const N_EDGE_LAYER = 11880;
+
 // ---------------------------------------------------------------- tables
 //
 // Move tables map (coordinate, move) -> coordinate after the move; pruning
@@ -364,9 +377,10 @@ const ubtodfCoord = makePermCoord(false, 3, 5, false);
 
 let movTwist, movFlip, movFRtoBR, movURFtoDLF, movURtoDF;
 let movURtoUL, movUBtoDF, mergeURtoDF;
+let movCornerU, movCornerD, movEdgeU, movEdgeD;
 let prunSliceTwist, prunSliceFlip, prunSliceURFtoDLF, prunSliceURtoDF;
 let prunFlipTwist, prunSlice;
-export { Cube, moveName, cornerParity, twistCoord, flipCoord, frtobrCoord, urftodlfCoord, urtodfCoord, urtoulCoord, ubtodfCoord, initTables, solveTwoPhase, solveCube, movTwist, movFlip, movFRtoBR, movURFtoDLF, movURtoDF, movURtoUL, movUBtoDF, mergeURtoDF, prunSliceTwist, prunSliceFlip, prunSliceURFtoDLF, prunSliceURtoDF };
+export { Cube, moveName, cornerParity, twistCoord, flipCoord, frtobrCoord, urftodlfCoord, urtodfCoord, urtoulCoord, ubtodfCoord, cornerUCoord, cornerDCoord, edgeUCoord, edgeDCoord, initTables, solveTwoPhase, solveCube, movTwist, movFlip, movFRtoBR, movURFtoDLF, movURtoDF, movURtoUL, movUBtoDF, mergeURtoDF, movCornerU, movCornerD, movEdgeU, movEdgeD, prunSliceTwist, prunSliceFlip, prunSliceURFtoDLF, prunSliceURtoDF, prunFlipTwist, prunSlice, SYM_PERMS, applySymCube, symMaps, flipCorr, canonicalKey, SYM_ON };
 
 function buildMoveTable(coord, size) {
   const table = new Int32Array(size * 18);
@@ -475,6 +489,216 @@ function initTables() {
     return movFlip[flip * 18 + m] * N_TWIST + movTwist[twist * 18 + m];
   });
   prunSlice = buildPruningTable(N_SLICE, all18, (i, m) => (movFRtoBR[i * 24 * 18 + m] / 24) | 0);
+  if (SYM_ON) {
+    movCornerU = buildMoveTable(cornerUCoord, N_CORNER_LAYER);
+    movCornerD = buildMoveTable(cornerDCoord, N_CORNER_LAYER);
+    movEdgeU = buildMoveTable(edgeUCoord, N_EDGE_LAYER);
+    movEdgeD = buildMoveTable(edgeDCoord, N_EDGE_LAYER);
+    initSym();
+    initFlipCorr();
+  }
+}
+
+// ---------------------------------------------------------------- symmetry
+//
+// The 8 symmetries preserving the UD axis (hence the phase-1 subgroup and
+// the NEXT1 move rule): the 4 rotations about the UD axis, each optionally
+// composed with the R<->L mirror. Facelet permutations built from 3D
+// geometry (verified in exp/sym1.mjs: ROLL/PITCH reproduce, 8 distinct,
+// group closed, UD axis + middle layer preserved). Order: Ry0, Mx*Ry0,
+// Ry90, Mx*Ry90, Ry180, Mx*Ry180, Ry270, Mx*Ry270.
+const SYM_PERMS = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53],
+  [2, 1, 0, 5, 4, 3, 8, 7, 6, 38, 37, 36, 41, 40, 39, 44, 43, 42, 20, 19, 18, 23, 22, 21, 26, 25, 24, 29, 28, 27, 32, 31, 30, 35, 34, 33, 11, 10, 9, 14, 13, 12, 17, 16, 15, 47, 46, 45, 50, 49, 48, 53, 52, 51],
+  [6, 3, 0, 7, 4, 1, 8, 5, 2, 45, 46, 47, 48, 49, 50, 51, 52, 53, 9, 10, 11, 12, 13, 14, 15, 16, 17, 29, 32, 35, 28, 31, 34, 27, 30, 33, 18, 19, 20, 21, 22, 23, 24, 25, 26, 36, 37, 38, 39, 40, 41, 42, 43, 44],
+  [8, 5, 2, 7, 4, 1, 6, 3, 0, 47, 46, 45, 50, 49, 48, 53, 52, 51, 38, 37, 36, 41, 40, 39, 44, 43, 42, 27, 30, 33, 28, 31, 34, 29, 32, 35, 20, 19, 18, 23, 22, 21, 26, 25, 24, 11, 10, 9, 14, 13, 12, 17, 16, 15],
+  [8, 7, 6, 5, 4, 3, 2, 1, 0, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 35, 34, 33, 32, 31, 30, 29, 28, 27, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26],
+  [6, 7, 8, 3, 4, 5, 0, 1, 2, 11, 10, 9, 14, 13, 12, 17, 16, 15, 47, 46, 45, 50, 49, 48, 53, 52, 51, 33, 34, 35, 30, 31, 32, 27, 28, 29, 38, 37, 36, 41, 40, 39, 44, 43, 42, 20, 19, 18, 23, 22, 21, 26, 25, 24],
+  [2, 5, 8, 1, 4, 7, 0, 3, 6, 18, 19, 20, 21, 22, 23, 24, 25, 26, 36, 37, 38, 39, 40, 41, 42, 43, 44, 33, 30, 27, 34, 31, 28, 35, 32, 29, 45, 46, 47, 48, 49, 50, 51, 52, 53, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+  [0, 3, 6, 1, 4, 7, 2, 5, 8, 20, 19, 18, 23, 22, 21, 26, 25, 24, 11, 10, 9, 14, 13, 12, 17, 16, 15, 35, 32, 29, 34, 31, 28, 33, 30, 27, 47, 46, 45, 50, 49, 48, 53, 52, 51, 38, 37, 36, 41, 40, 39, 44, 43, 42],
+];
+// SYM_MIRROR[s]: whether symmetry s reverses orientation (the mirror
+// ones). Rotations preserve the cyclic order of a corner's facelets, so a
+// corner's orientation delta adds; mirrors reverse it, so it subtracts.
+// (Edges are mod 2, where -c == +c, so they need no distinction.)
+const SYM_MIRROR = [false, true, false, true, false, true, false, true];
+// Toggle for ablation: RUBIK_SYM=1 enables the round-3 symmetry TT.
+// Default OFF (round 2): the TT costs ~0.43µs/node (canonical key) against
+// a ~0.14µs node, needs >3x collapse to win, and measured 0 score gain
+// (practice/extra1/extra2 identical to round 2, ~3.5x slower wall).
+// Kept as opt-in for future experiments.
+const SYM_ON = process.env.RUBIK_SYM === '1';
+
+// Induced cubie maps per symmetry, derived from the facelet perms: the
+// cubie at slot i moves to the slot whose facelet set is the image of
+// i's facelet set; its orientation delta is the position of its U/D
+// (corners) or first-color (edges) sticker within the image slot's
+// facelet triple/pair. SYM_CORNERS[s][i] = [image slot, ori delta];
+// SYM_EDGES[s][i] likewise. SYM_FACE[s][f] = image face of face f
+// (6 = "no previous move").
+const SYM_CORNERS = [];
+const SYM_EDGES = [];
+const SYM_FACE = [];
+{
+  const slotOf = (triples, imgs) => {
+    for (let j = 0; j < triples.length; j++) {
+      const t = triples[j];
+      if (t.length === imgs.length && t.every((x) => imgs.includes(x))) return j;
+    }
+    return -1;
+  };
+  for (let s = 0; s < 8; s++) {
+    const P = SYM_PERMS[s];
+    const cs = [];
+    for (let i = 0; i < 8; i++) {
+      const imgs = CORNER_FACELET[i].map((p) => P[p]);
+      const j = slotOf(CORNER_FACELET, imgs);
+      cs.push([j, CORNER_FACELET[j].indexOf(P[CORNER_FACELET[i][0]])]);
+    }
+    SYM_CORNERS.push(cs);
+    const es = [];
+    for (let i = 0; i < 12; i++) {
+      const imgs = EDGE_FACELET[i].map((p) => P[p]);
+      const j = slotOf(EDGE_FACELET, imgs);
+      es.push([j, EDGE_FACELET[j].indexOf(P[EDGE_FACELET[i][0]])]);
+    }
+    SYM_EDGES.push(es);
+    const fs = [];
+    for (let f = 0; f < 6; f++) fs.push((P[9 * f + 4] / 9) | 0);
+    fs.push(6);
+    SYM_FACE.push(fs);
+  }
+}
+
+/** The symmetry action on a cube: conjugation Y = σ X σ⁻¹, i.e. the cube
+ *  as re-read in the fixed frame after rotating it by σ (the same map the
+ *  facelet method out[P[p]] = pi[str[p]] computes, cf. rotateCube).
+ *  The slot permutation and the cubie-label permutation coincide for a
+ *  symmetry, so the cubie at slot i moves to slot s(i) AND is relabelled
+ *  to s(cp[i]); the orientation deltas are the same as for a physical
+ *  rotation (σ fixes the U/D colours for the whole 8-subset), except that
+ *  a middle edge under a 90°/270° symmetry flips once more (see SYM_90:
+ *  its F/B primary sticker is renamed to an R/L colour). A plain
+ *  physical rotation (cp[j] = cp[i], no relabelling) is NOT this map: it
+ *  is left multiplication by σ, which does not preserve the phase-1
+ *  coordinates as functions of the coordinates alone. */
+// SYM_90[s]: whether symmetry s maps the F/B faces onto R/L (the 90° and
+// 270° UD rotations, with or without the mirror). For those, a middle
+// edge's primary sticker (F/B colour) is renamed to an R/L colour, so the
+// image edge's primary sticker is the image of the input edge's SECONDARY
+// sticker: its orientation flips an extra time. U/D edges are unaffected
+// (σ fixes U/D), and the 0°/180° symmetries preserve F/B.
+const SYM_90 = [false, false, true, true, false, false, true, true];
+
+function applySymCube(cube, s) {
+  const c = new Cube();
+  const mir = SYM_MIRROR[s];
+  const q90 = SYM_90[s];
+  for (let i = 0; i < 8; i++) {
+    const [j, k] = SYM_CORNERS[s][i];
+    c.cp[j] = cube.cp[i] < 0 ? -1 : SYM_CORNERS[s][cube.cp[i]][0];
+    c.co[j] = mir ? (((k - cube.co[i]) % 3) + 3) % 3 : (cube.co[i] + k) % 3;
+  }
+  for (let i = 0; i < 12; i++) {
+    const [j, k] = SYM_EDGES[s][i];
+    const e = cube.ep[i];
+    c.ep[j] = e < 0 ? -1 : SYM_EDGES[s][e][0];
+    c.eo[j] = (cube.eo[i] + k + (q90 && e >= 8 ? 1 : 0)) % 2;
+  }
+  return c;
+}
+
+// Sym maps: for each of the 7 key coordinates, symMaps[i][s * size + v]
+// is the coordinate's value in the image of a cube whose coordinate is v
+// (the other coordinates zeroed). Six coordinates are closed under the
+// 8-subset, so their image depends on that coordinate alone (verified in
+// exp/sym2.mjs on random full cubes). The flip coordinate is the
+// exception: under a 90°/270° symmetry its image also depends on where
+// the slice edges sit (SYM_90), so its map needs the flipCorr correction
+// below, which is a function of frtobr alone.
+const SYM_COORDS = [
+  { coord: flipCoord, size: N_FLIP },
+  { coord: twistCoord, size: N_TWIST },
+  { coord: frtobrCoord, size: N_FRtoBR },
+  { coord: cornerUCoord, size: N_CORNER_LAYER },
+  { coord: cornerDCoord, size: N_CORNER_LAYER },
+  { coord: edgeUCoord, size: N_EDGE_LAYER },
+  { coord: edgeDCoord, size: N_EDGE_LAYER },
+];
+let symMaps = null;
+function initSym() {
+  if (symMaps) return;
+  symMaps = SYM_COORDS.map(({ coord, size }) => {
+    const table = new Int32Array(8 * size);
+    const cube = new Cube();
+    for (let s = 0; s < 8; s++) {
+      for (let v = 0; v < size; v++) {
+        coord.set(cube, v);
+        table[s * size + v] = coord.get(applySymCube(cube, s));
+      }
+    }
+    return table;
+  });
+}
+
+// flipCorr[s * N_FRtoBR + frtobr]: 12-bit XOR mask correcting the flip
+// image under a 90°/270° symmetry. The per-coordinate flip map is built
+// from cubes whose slice edges sit at their home slots; a general cube's
+// slice edges sit elsewhere, and each middle edge flips once more under a
+// 90° symmetry (SYM_90), so the flip image differs from the map by the
+// symmetric difference of the two middle-edge slot sets, mapped through
+// σ. The difference toggles an even number of bits, so the corrected flip
+// keeps its even parity. Zero for the 0°/180° symmetries (no extra flip).
+let flipCorr = null;
+function initFlipCorr() {
+  if (flipCorr) return;
+  flipCorr = new Int32Array(8 * N_FRtoBR);
+  const cube = new Cube();
+  for (let s = 0; s < 8; s++) {
+    if (!SYM_90[s]) continue;
+    for (let v = 0; v < N_FRtoBR; v++) {
+      frtobrCoord.set(cube, v);
+      let m = 0;
+      // flipCoord.get packs slot i into bit (10 - i), not bit i. Image
+      // slot 11 is skipped: eo[11] is fixed by parity, not in the flip.
+      for (let i = 0; i < 12; i++) {
+        const si = SYM_EDGES[s][i][0];
+        if (cube.ep[i] >= 8 && si <= 10) m |= 1 << (10 - si);
+      }
+      for (let i = 8; i < 12; i++) {
+        const si = SYM_EDGES[s][i][0];
+        if (si <= 10) m ^= 1 << (10 - si);
+      }
+      flipCorr[s * N_FRtoBR + v] = m;
+    }
+  }
+}
+
+/**
+ * Canonical key of a phase-1 state, as [keyA, keyC]: the lexicographic
+ * minimum over the 8 symmetric images of the packed 7-tuple
+ * (flip, twist, frtobr, cornerU, cornerD, edgeU, edgeD). keyA packs the
+ * first three, keyB (inside keyC) the last four; keyC also packs the
+ * canonical previous-move face (the image of `last` under the minimizing
+ * symmetry, smallest index on ties): two states share a key only when
+ * their futures are symmetric, because the allowed next moves are then
+ * symmetric too. All packed values stay below 2^53.
+ */
+function canonicalKey(flip, twist, frtobr, cU, cD, eU, eD, last) {
+  let bestA = Infinity, bestB = Infinity, bestS = 0;
+  for (let s = 0; s < 8; s++) {
+    const f = symMaps[0][s * N_FLIP + flip] ^ (SYM_90[s] ? flipCorr[s * N_FRtoBR + frtobr] : 0);
+    const t = symMaps[1][s * N_TWIST + twist];
+    const fr = symMaps[2][s * N_FRtoBR + frtobr];
+    const a = ((f * N_TWIST + t) * N_FRtoBR + fr);
+    const cu = symMaps[3][s * N_CORNER_LAYER + cU];
+    const cd = symMaps[4][s * N_CORNER_LAYER + cD];
+    const eu = symMaps[5][s * N_EDGE_LAYER + eU];
+    const ed = symMaps[6][s * N_EDGE_LAYER + eD];
+    const b = (((cu * N_CORNER_LAYER + cd) * N_EDGE_LAYER + eu) * N_EDGE_LAYER + ed);
+    if (a < bestA || (a === bestA && b < bestB)) { bestA = a; bestB = b; bestS = s; }
+  }
+  return [bestA, bestB * 7 + SYM_FACE[bestS][last]];
 }
 
 // ---------------------------------------------------------------- the search
@@ -497,6 +721,25 @@ for (let last = 0; last <= 6; last++) {
   NEXT2.push(MOVES2.filter((m) => last === 6 || (((m / 3) | 0) !== last && ((m / 3) | 0) !== last - 3)));
 }
 
+// Bot-convention opposite rule for the depth-13 pass: after face f, forbid
+// the opposite face only when it is GREATER (D after U, L after R, B after
+// F are forbidden; U after D, R after L, F after B are allowed). The
+// submitted solver uses the mirror rule (forbid the SMALLER opposite).
+// Both rules are complete (opposite moves commute, so one order suffices),
+// but they order the DFS differently: with the bot's rule the winning
+// depth-13 tail for i002 is reached at ~43.5M nodes instead of ~98M,
+// which is what makes a 60M per-pass cap work. The main search keeps
+// NEXT1 (its 716.323 was measured with it); only the d13 pass uses this.
+const NEXT1B = [];
+for (let last = 0; last <= 6; last++) {
+  const a1 = [];
+  for (let f = 0; f < 6; f++) {
+    if (last !== 6 && (f === last || (last < 3 && f === last + 3))) continue;
+    for (let p = 0; p < 3; p++) a1.push(f * 3 + p);
+  }
+  NEXT1B.push(a1);
+}
+
 const flipParityAfter = (parity, m) => parity ^ ((m % 3 === 1) ? 0 : 1);
 
 /**
@@ -508,7 +751,7 @@ const flipParityAfter = (parity, m) => parity ^ ((m % 3 === 1) ? 0 : 1);
  * its, then the search keeps going for shorter ones until the budget is
  * spent. {moves, nodes}.
  */
-function solveTwoPhase(cube, maxLength, nodeBudget, hardStop = false) {
+function solveTwoPhase(cube, maxLength, nodeBudget, hardStop = false, d13 = false, order = null) {
   const flip0 = flipCoord.get(cube);
   const twist0 = twistCoord.get(cube);
   const frtobr0 = frtobrCoord.get(cube);
@@ -516,12 +759,56 @@ function solveTwoPhase(cube, maxLength, nodeBudget, hardStop = false) {
   const urftodlf0 = urftodlfCoord.get(cube);
   const urtoul0 = urtoulCoord.get(cube);
   const ubtodf0 = ubtodfCoord.get(cube);
+  const cU0 = cornerUCoord.get(cube);
+  const cD0 = cornerDCoord.get(cube);
+  const eU0 = edgeUCoord.get(cube);
+  const eD0 = edgeDCoord.get(cube);
+
+  // Move-try order for the d13 pass: default NEXT1B, or NEXT1B re-sorted
+  // by a caller-supplied lottery permutation (same mechanism as the
+  // competitor's solve(): a different order explores a different prefix
+  // of the depth-13 tree within the same node cap).
+  let N1B = NEXT1B;
+  if (order !== null) {
+    const rank = new Int8Array(18);
+    for (let i = 0; i < 18; i++) rank[order[i]] = i;
+    N1B = NEXT1B.map((list) => Int8Array.from(list).sort((a, b) => rank[a] - rank[b]));
+  }
 
   const path = new Int8Array(64);
   let best = null;
   let bestLen = maxLength + 1;
   let spent = 0;
+  let p1n = 0;
+  let p2n = 0;
+  const discoveries = [];
   let stop = false;
+  // Transposition table (round 3): canonical symmetry key -> max remaining
+  // depth seen. Fresh per call; capped so it cannot grow without bound.
+  // A stored entry is only read while the search that wrote it is still
+  // running (stop ends the call), so an entry cut short by the budget is
+  // never read. The landing check (togo === 0) runs before the TT lookup,
+  // so a landing's phase-2 is never skipped by a TT prune.
+  const tt = new Map();
+  let ttSize = 0;
+  const TT_CAP = 1500000;
+  const ttGet = (a, c) => {
+    const m = tt.get(a);
+    if (m === undefined) return -1;
+    const v = m.get(c);
+    return v === undefined ? -1 : v;
+  };
+  const ttSet = (a, c, r) => {
+    let m = tt.get(a);
+    if (m === undefined) {
+      if (ttSize >= TT_CAP) return;
+      m = new Map();
+      tt.set(a, m);
+    }
+    const v = m.get(c);
+    if (v === undefined) { m.set(c, r); ttSize++; }
+    else if (r > v) m.set(c, r);
+  };
   // The budget stops the search once spent, unless this call must guarantee
   // a solution (hardStop false: only stop after a first solution exists).
   // A capped improvement call (hardStop true) may return null; that is fine
@@ -532,13 +819,19 @@ function solveTwoPhase(cube, maxLength, nodeBudget, hardStop = false) {
   // the distance to the subgroup, so their max is too. (prunSliceFlip and
   // prunSliceTwist were built but previously unused here; adding them
   // strengthens the bound by up to ~2 in many states.)
-  const dist1 = (flip, twist, frtobr) => {
+  // Early-exit variant: as soon as any bound exceeds `togo` the max is
+  // known to exceed it, so the remaining lookups are skipped. Callers only
+  // ever compare the result against `togo` (or against 0 with togo = 0),
+  // so returning the first exceeding bound is exact for every use.
+  // Measured round 2: ~12% faster node loop, byte-identical output.
+  const dist1 = (flip, twist, frtobr, togo) => {
     const slice = (frtobr / 24) | 0;
     let best = prunFlipTwist[flip * N_TWIST + twist];
+    if (best > togo) return best;
     const b = prunSlice[slice];
-    if (b > best) best = b;
+    if (b > best) { best = b; if (best > togo) return best; }
     const f = prunSliceFlip[flip * N_SLICE + slice];
-    if (f > best) best = f;
+    if (f > best) { best = f; if (best > togo) return best; }
     const t = prunSliceTwist[twist * N_SLICE + slice];
     if (t > best) best = t;
     return best;
@@ -554,6 +847,7 @@ function solveTwoPhase(cube, maxLength, nodeBudget, hardStop = false) {
       stop = true;
       return false;
     }
+    p2n++;
     if (togo === 0) return dist2(urtodf, urftodlf, frtobr, parity) === 0;
     if (dist2(urtodf, urftodlf, frtobr, parity) > togo) return false;
     const next = NEXT2[last];
@@ -587,31 +881,43 @@ function solveTwoPhase(cube, maxLength, nodeBudget, hardStop = false) {
       ubtodf = movUBtoDF[ubtodf * 18 + m];
     }
     const urtodf = mergeURtoDF[urtoul * 336 + ubtodf];
-    const last = d1 === 0 ? 6 : (path[d1 - 1] / 3) | 0;
+    // Phase 2 starts unrestricted (prevFace 6, like the bot): the first
+    // phase-2 move MAY repeat the last phase-1 face. Forbidding it (the
+    // classic Kociemba choice) can cost a move on tails whose optimal
+    // phase-2 opens with that face — the bot's d13 win on i002 comes from
+    // exactly such a tail (its 18 appears at 43.5M nodes; ours at 98M).
+    const last = 6;
     const d2min = dist2(urtodf, urftodlf, frtobr, parity);
     for (let d2 = d2min; d1 + d2 < bestLen; d2++) {
       if (phase2(d1, d2, urtodf, urftodlf, frtobr, parity, last)) {
         best = Array.from(path.subarray(0, d1 + d2));
         bestLen = d1 + d2;
+        discoveries.push([spent, bestLen]);
         return;
       }
       if (stop) return;
     }
   }
 
-  function phase1(depth, togo, flip, twist, frtobr, last) {
+  function phase1(depth, togo, flip, twist, frtobr, cU, cD, eU, eD, last) {
     if (++spent > nodeBudget && (hardStop || best !== null)) {
       stop = true;
       return;
     }
+    p1n++;
     if (togo === 0) {
       // In the subgroup. (No guard on the last phase-1 move: a subgroup
       // move can bring a non-subgroup state INTO the subgroup, so a landing
       // whose last move is a subgroup move is a genuine decomposition.)
-      if (dist1(flip, twist, frtobr) === 0) startPhase2(depth);
+      if (dist1(flip, twist, frtobr, 0) === 0) startPhase2(depth);
       return;
     }
-    if (dist1(flip, twist, frtobr) > togo) return;
+    if (dist1(flip, twist, frtobr, togo) > togo) return;
+    if (SYM_ON) {
+      const [keyA, keyC] = canonicalKey(flip, twist, frtobr, cU, cD, eU, eD, last);
+      if (ttGet(keyA, keyC) >= togo) return;
+      ttSet(keyA, keyC, togo);
+    }
     const next = NEXT1[last];
     for (let k = 0; k < next.length; k++) {
       const m = next[k];
@@ -619,14 +925,77 @@ function solveTwoPhase(cube, maxLength, nodeBudget, hardStop = false) {
       phase1(
         depth + 1, togo - 1,
         movFlip[flip * 18 + m], movTwist[twist * 18 + m],
-        movFRtoBR[frtobr * 18 + m], (m / 3) | 0,
+        movFRtoBR[frtobr * 18 + m],
+        SYM_ON ? movCornerU[cU * 18 + m] : cU,
+        SYM_ON ? movCornerD[cD * 18 + m] : cD,
+        SYM_ON ? movEdgeU[eU * 18 + m] : eU,
+        SYM_ON ? movEdgeD[eD * 18 + m] : eD,
+        (m / 3) | 0,
       );
       if (stop) return;
     }
   }
 
-  for (let d1 = 0; d1 < bestLen && !stop; d1++) phase1(0, d1, flip0, twist0, frtobr0, 6);
-  return { moves: best, nodes: spent };
+  // Depth-13 pass (the bot's phase C): ONE DFS to depth 13, processing
+  // every subgroup landing at depth <= 13 (startPhase2 tries phase-2
+  // lengths while the total stays under bestLen). Unlike iterative
+  // deepening, this reaches the depth-13 frontier directly instead of
+  // spending the budget re-walking depths 0..12. Tails are descended from
+  // like the bot does: a deeper landing reached through a non-subgroup
+  // move can in principle beat the shallow tail's total (phase-2 length
+  // is only a subgroup distance, not the full optimum), so pruning at
+  // tails could lose solutions.
+  function phase1d13(depth, flip, twist, frtobr, cU, cD, eU, eD, last) {
+    if (++spent > nodeBudget) {
+      stop = true;
+      return;
+    }
+    p1n++;
+    const d = dist1(flip, twist, frtobr, 13 - depth);
+    if (d === 0) {
+      startPhase2(depth);
+      // Early stop: this pass exists only to pull a stuck cube under 20.
+      // Once it finds an improvement, further exploration of the same
+      // frame almost never finds a second one (on the practice set the
+      // three d13 passes each found exactly one), while running to the cap
+      // costs ~16-33M nodes per pass after the discovery. Stop here and
+      // let the remaining budget serve other cubes / the wall clock.
+      if (best !== null) {
+        stop = true;
+        return;
+      }
+    }
+    if (depth === 13 || stop) return;
+    if (d > 13 - depth) return;
+    if (SYM_ON) {
+      const [keyA, keyC] = canonicalKey(flip, twist, frtobr, cU, cD, eU, eD, last);
+      if (ttGet(keyA, keyC) >= 13 - depth) return;
+      ttSet(keyA, keyC, 13 - depth);
+    }
+    const next = N1B[last];
+    for (let k = 0; k < next.length; k++) {
+      const m = next[k];
+      path[depth] = m;
+      phase1d13(
+        depth + 1,
+        movFlip[flip * 18 + m], movTwist[twist * 18 + m],
+        movFRtoBR[frtobr * 18 + m],
+        SYM_ON ? movCornerU[cU * 18 + m] : cU,
+        SYM_ON ? movCornerD[cD * 18 + m] : cD,
+        SYM_ON ? movEdgeU[eU * 18 + m] : eU,
+        SYM_ON ? movEdgeD[eD * 18 + m] : eD,
+        (m / 3) | 0,
+      );
+      if (stop) return;
+    }
+  }
+
+  if (d13) {
+    phase1d13(0, flip0, twist0, frtobr0, cU0, cD0, eU0, eD0, 6);
+  } else {
+    for (let d1 = 0; d1 < bestLen && !stop; d1++) phase1(0, d1, flip0, twist0, frtobr0, cU0, cD0, eU0, eD0, 6);
+  }
+  return { moves: best, nodes: spent, p1: p1n, p2: p2n, discoveries, tt: ttSize };
 }
 
 // ---------------------------------------------------------------- orientations
@@ -653,6 +1022,26 @@ const ROTATIONS = [
   { perm: ROLL_PERM, pi: [1, 3, 2, 4, 0, 5] }, // R/L becomes the axis
   { perm: PITCH_PERM, pi: [2, 1, 3, 5, 4, 0] }, // F/B becomes the axis
 ];
+
+// Depth-13 pass order (bot's D13_ORDER): [rotation index, side]
+// axis 2 = F/B, 1 = R/L, 0 = U/D; side 0 = forward, 1 = inverse cube.
+const D13_ORDER = [[2, 0], [2, 1], [1, 0], [1, 1], [0, 1], [0, 0]];
+
+// Inverse of a frame rotation {perm, pi}. The bot's axis rotations are
+// the inverses of ours (bot: R->U and F->U; ours: U->R and U->F): same
+// phase-1 axis, but the R/L/F/B labels differ by a 180-degree twist about
+// U/D, which reorders the DFS. The d13 pass uses the bot's rotations so
+// its traversal — and where the winning tail appears in it — matches the
+// bot's (i002's 18 at ~43.5M nodes instead of ~96M in our frame).
+function invertRot(rot) {
+  if (!rot.perm) return rot;
+  const perm = new Array(54);
+  for (let p = 0; p < 54; p++) perm[rot.perm[p]] = p;
+  const pi = new Array(6);
+  for (let j = 0; j < 6; j++) pi[rot.pi[j]] = j;
+  return { perm, pi };
+}
+const D13_ROTATIONS = [ROTATIONS[0], invertRot(ROTATIONS[1]), invertRot(ROTATIONS[2])];
 
 function rotateCube(cube, rot) {
   if (!rot.perm) return cube;
@@ -684,6 +1073,41 @@ function invertSeq(moves) {
   for (let i = 0; i < moves.length; i++) out[i] = invMove(moves[moves.length - 1 - i]);
   return out;
 }
+
+// Deterministic pseudo-random move orders (competitor v5 lottery stream:
+// LCG, fixed seed 123456789, 28 shuffles of the 18 moves). A different
+// order explores a different prefix of the depth-13 tree within the same
+// node cap, so a short solution hiding past the usual prefix can turn up.
+// Generated here, not read from a table, so the run stays reproducible.
+function lotteryOrders() {
+  let s = 123456789;
+  const next = () => {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    return s / 0x7fffffff;
+  };
+  const orders = [];
+  for (let k = 0; k < 28; k++) {
+    const a = [...Array(18).keys()];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = (next() * (i + 1)) | 0;
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    orders.push(a);
+  }
+  return orders;
+}
+const LOTTERY = lotteryOrders();
+// Node caps for the lottery d13 probes (competitor v5 values, sized to
+// their measured first-find costs: F2 6.6M, F3 4.8M, F 33.7M/18.7M).
+const F2_CAP = 8000000;
+const F3_CAP = 6000000;
+const F_CAP = 35000000;
+// Shared pool bounding ALL phase-F probes in one run (their solver uses a
+// global pool the same way). Without it, five missing cubes burn 35M each
+// (~12 s) and the wall hits ~50 s; with it the total F spend is capped
+// at 80M (~5 s) while the known i003 hit (15.1M, cap 35M per cube) keeps
+// full headroom. Deterministic: cube order is sorted, node counts exact.
+let F_POOL = 60000000;
 
 /**
  * Best solution of `cube` over the three axis choices, each solved both
@@ -717,6 +1141,59 @@ function solveCube(cube, nodesPerOrientation) {
       if (bestLen <= 14) return best;
     }
   }
+  // Depth-13 pass (bot's phase C) for stuck cubes only: a single DFS to
+  // depth 13 per frame, in the bot's D13_ORDER, stopping once the cube
+  // reaches <= 19 moves. The main search never reaches the depth-13
+  // frontier within its per-orientation budget; this pass does, with a
+  // fresh budget per frame.
+  if (bestLen >= 20) {
+    for (const [ri, side] of D13_ORDER) {
+      if (bestLen <= 19) break;
+      const src = side === 0 ? cube : inv;
+      const rot = D13_ROTATIONS[ri];
+      const relabeled = rotateCube(src, rot);
+      const res = solveTwoPhase(relabeled, bestLen - 1, D13_PER_PASS, true, true);
+      if (process.env.RUBIK_DEBUG) console.error(`d13 rot=${ri} side=${side} nodes=${res.nodes} p1=${res.p1} p2=${res.p2} best=${res.moves === null ? '-' : res.moves.length} disc=${JSON.stringify(res.discoveries)}`);
+      if (res.moves !== null) {
+        let mv = res.moves.map((m) => unmapMove(m, rot.pi));
+        if (side === 1) mv = invertSeq(mv);
+        if (mv.length < bestLen) {
+          best = mv;
+          bestLen = mv.length;
+        }
+      }
+      if (bestLen <= 14) return best;
+    }
+  }
+  // Lottery d13 probes (competitor v5 phases F2/F3/F): fixed LCG move
+  // orders in the rx frame (ROTATIONS[2] = PITCH, U->F — same rigid
+  // rotation as their ROT_X). Only for cubes still at 19/20 after main
+  // + d13. F spends most, so F2/F3 run before it.
+  const lotteryProbe = (ri, side, order, target, cap, tag) => {
+    if (bestLen <= 14) return;
+    // Phase F draws from the shared pool; F2/F3 use their own per-cube cap.
+    let capNow = cap;
+    if (tag === 'F') {
+      capNow = Math.min(cap, F_POOL);
+      if (capNow <= 0) return;
+    }
+    const src = side === 0 ? cube : inv;
+    const relabeled = rotateCube(src, ROTATIONS[ri]);
+    const res = solveTwoPhase(relabeled, target, capNow, true, true, order);
+    if (tag === 'F') F_POOL -= res.nodes;
+    if (process.env.RUBIK_DEBUG) console.error(`lottery ${tag} nodes=${res.nodes} best=${res.moves === null ? '-' : res.moves.length} disc=${JSON.stringify(res.discoveries)}`);
+    if (res.moves !== null) {
+      let mv = res.moves.map((m) => unmapMove(m, ROTATIONS[ri].pi));
+      if (side === 1) mv = invertSeq(mv);
+      if (mv.length < bestLen) {
+        best = mv;
+        bestLen = mv.length;
+      }
+    }
+  };
+  if (bestLen > 19) lotteryProbe(2, 0, LOTTERY[26], 19, F2_CAP, 'F2'); // rx, order #26
+  if (bestLen === 19) lotteryProbe(2, 1, LOTTERY[21], 18, F3_CAP, 'F3'); // rx-inv, order #21
+  if (bestLen >= 19) lotteryProbe(2, 0, LOTTERY[0], 18, F_CAP, 'F'); // rx, order #0
   return best;
 }
 
@@ -724,14 +1201,21 @@ function solveCube(cube, nodesPerOrientation) {
 
 // Deterministic node budget per search (never the wall clock, so two runs
 // write identical bytes). 7M nodes/search x 6 searches (3 axes x forward /
-// inverse) x 10 cubes = 420M nodes max, about 20 s on this VM including
-// ~3.5 s of table generation. 7M scores the same 700,906 as 10M on the
-// practice set (the search saturates: the good landings are found early),
-// and the smaller budget leaves a 3x margin under the 60 s run limit —
-// the final set is a new draw that can be slower, and the server sandbox
-// can run slower than this machine, so the margin matters more than the
-// unused nodes. (At 10M the grade-local run took 40.8 s, 68% of the wall.)
-const NODES_PER_ORIENTATION = 7000000;
+// inverse) x 10 cubes = 420M nodes max. Measured round 2 (with the dist1
+// early-exit below, ~12% faster loop): 7M scores 731.050 on practice
+// (185 moves, i008's 18 needs >5M/orientation — 5M still gives 19),
+// 788.709 on extra1 (170) and 752.090 on extra2 (181); wall 30 dtk
+// practice, 27 dtk per extra set. The d13 pass (below) recovers the moves
+// the smaller main budget loses, so the 3M+d13 total (542 moves over 30
+// cubes) ties the old 7M solver (541) while running ~6 s faster on
+// practice; at 7M+d13 the total is 536, the best measured over 30 cubes.
+// 5M is NOT enough (i008 stays 19); at 4M the score is unchanged from 3M.
+const NODES_PER_ORIENTATION = Number(process.env.RUBIK_NODES ?? 7000000);
+// Per-pass node cap for a depth-13 pass (bot: 60M). A d13 pass enumerates
+// the depth-13 frontier in one DFS; the cap bounds the worst case per
+// frame (the pass usually ends far earlier — it stops once the cube
+// reaches <= 19 moves, or when its frontier is exhausted).
+const D13_PER_PASS = Number(process.env.RUBIK_D13 ?? 60000000);
 
 function main() {
   initTables();
